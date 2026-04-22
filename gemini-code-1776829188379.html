@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jom Kenali Malaysia! - AI Hand Gesture Game</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --primary: #003580; /* Blue Malaysia */
+            --secondary: #FFD700; /* Yellow Malaysia */
+            --success: #28a745;
+            --danger: #dc3545;
+            --light: #f8f9fa;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #eef2f7;
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+
+        /* --- UI Screens --- */
+        .screen {
+            display: none;
+            text-align: center;
+            background: white;
+            padding: 2rem;
+            border-radius: 20px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+            max-width: 800px;
+            width: 90%;
+        }
+
+        .active { display: block; }
+
+        /* --- Camera & Game Layout --- */
+        #game-container {
+            display: flex;
+            gap: 20px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        .video-wrapper {
+            position: relative;
+            width: 320px;
+            height: 240px;
+            background: #000;
+            border-radius: 15px;
+            overflow: hidden;
+            border: 4px solid var(--primary);
+        }
+
+        #input_video { display: none; }
+        #output_canvas {
+            width: 100%;
+            height: 100%;
+            transform: scaleX(-1); /* Mirror effect */
+        }
+
+        .gesture-hint {
+            position: absolute;
+            bottom: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.6);
+            color: white;
+            padding: 5px 10px;
+            border-radius: 20px;
+            font-size: 0.8rem;
+        }
+
+        /* --- Quiz Styling --- */
+        .quiz-box {
+            flex: 1;
+            min-width: 300px;
+            text-align: left;
+        }
+
+        .question-text {
+            font-size: 1.4rem;
+            font-weight: bold;
+            color: var(--primary);
+            margin-bottom: 1rem;
+        }
+
+        .options-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+
+        .option {
+            padding: 15px;
+            border: 2px solid #ddd;
+            border-radius: 10px;
+            font-weight: bold;
+            transition: all 0.3s;
+        }
+
+        .option.active-gesture {
+            background-color: var(--secondary);
+            border-color: #f1c40f;
+            transform: scale(1.05);
+        }
+
+        .correct { background-color: var(--success) !important; color: white; }
+        .wrong { background-color: var(--danger) !important; color: white; }
+
+        .stats {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 20px;
+            font-weight: bold;
+        }
+
+        button {
+            background: var(--primary);
+            color: white;
+            border: none;
+            padding: 15px 40px;
+            font-size: 1.2rem;
+            border-radius: 30px;
+            cursor: pointer;
+            transition: 0.3s;
+        }
+
+        button:hover { background: #00265c; }
+
+        /* Selection Loader */
+        .loader-bar {
+            height: 5px;
+            background: var(--secondary);
+            width: 0%;
+            margin-top: 10px;
+            border-radius: 5px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="start-screen" class="screen active">
+        <h1 style="color:var(--primary)">🇲🇾 Jom Kenali Malaysia!</h1>
+        <p>Gunakan isyarat jari anda untuk menjawab soalan.</p>
+        <div style="margin: 20px 0; text-align: left; display: inline-block;">
+            <p>☝️ 1 Jari = Jawapan A</p>
+            <p>✌️ 2 Jari = Jawapan B</p>
+            <p>🤟 3 Jari = Jawapan C</p>
+            <p>🖖 4 Jari = Jawapan D</p>
+        </div>
+        <br>
+        <button onclick="startGame()">Mula Bermain</button>
+    </div>
+
+    <div id="game-screen" class="screen">
+        <div id="game-container">
+            <div class="video-wrapper">
+                <video id="input_video"></video>
+                <canvas id="output_canvas"></canvas>
+                <div class="gesture-hint">Tunjukkan jari anda</div>
+            </div>
+
+            <div class="quiz-box">
+                <div class="question-text" id="question">Memuatkan soalan...</div>
+                <div class="options-grid">
+                    <div class="option" id="opt1">A. </div>
+                    <div class="option" id="opt2">B. </div>
+                    <div class="option" id="opt3">C. </div>
+                    <div class="option" id="opt4">D. </div>
+                </div>
+                <div class="loader-bar" id="selection-progress"></div>
+                <div class="stats">
+                    <span>Skor: <span id="score">0</span></span>
+                    <span>Soalan: <span id="q-count">1</span>/10</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="end-screen" class="screen">
+        <h1>Tahniah! 🎉</h1>
+        <p>Anda telah selesai menjawab semua soalan.</p>
+        <h2 id="final-score" style="font-size: 3rem; color: var(--primary);">0/10</h2>
+        <p id="feedback-msg"></p>
+        <button onclick="location.reload()">Main Lagi</button>
+    </div>
+
+    <script>
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+
+        // Game Data
+        const questions = [
+            { q: "Apakah ibu negeri bagi negeri Perak?", a: ["Ipoh", "Taiping", "Kuala Kangsar", "Tapah"], c: 0 },
+            { q: "Negeri manakah yang dikenali sebagai 'Negeri Jelapang Padi'?", a: ["Perlis", "Kedah", "Selangor", "Pahang"], c: 1 },
+            { q: "Apakah ibu negeri bagi Sarawak?", a: ["Miri", "Sibu", "Kuching", "Bintulu"], c: 2 },
+            { q: "Bandar Hilir yang bersejarah terletak di negeri...", a: ["Johor", "Melaka", "Pulau Pinang", "Negeri Sembilan"], c: 1 },
+            { q: "Apakah ibu negeri bagi Sabah?", a: ["Sandakan", "Tawau", "Lahad Datu", "Kota Kinabalu"], c: 3 },
+            { q: "Jambatan Pulau Pinang menghubungkan tanah besar dengan...", a: ["Pulau Langkawi", "Pulau Pinang", "Pulau Tioman", "Pulau Redang"], c: 1 },
+            { q: "Kuala Terengganu adalah ibu negeri bagi...", a: ["Kelantan", "Terengganu", "Pahang", "Johor"], c: 1 },
+            { q: "Istana Seri Menanti terletak di negeri...", a: ["Selangor", "Perak", "Negeri Sembilan", "Pahang"], c: 2 },
+            { q: "Negeri manakah yang paling kecil di Malaysia?", a: ["Melaka", "Perlis", "Pulau Pinang", "Selangor"], c: 1 },
+            { q: "Apakah ibu negeri bagi Selangor?", a: ["Kuala Lumpur", "Shah Alam", "Klang", "Petaling Jaya"], c: 1 }
+        ];
+
+        let currentQ = 0;
+        let score = 0;
+        let gameActive = false;
+        let selectedFingerCount = 0;
+        let selectionTimer = 0;
+        const TIME_TO_SELECT = 30; // Frames to hold gesture
+
+        // Audio Effects (Synthesized using Web Audio API to keep it single-file)
+        const playSound = (freq, type) => {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.5);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.5);
+        };
+
+        function startGame() {
+            document.getElementById('start-screen').classList.remove('active');
+            document.getElementById('game-screen').classList.add('active');
+            gameActive = true;
+            loadQuestion();
+            startCamera();
+        }
+
+        function loadQuestion() {
+            if (currentQ >= questions.length) {
+                endGame();
+                return;
+            }
+            const qData = questions[currentQ];
+            document.getElementById('question').innerText = qData.q;
+            document.getElementById('opt1').innerText = "A. " + qData.a[0];
+            document.getElementById('opt2').innerText = "B. " + qData.a[1];
+            document.getElementById('opt3').innerText = "C. " + qData.a[2];
+            document.getElementById('opt4').innerText = "D. " + qData.a[3];
+            document.getElementById('q-count').innerText = currentQ + 1;
+            
+            // Reset visuals
+            document.querySelectorAll('.option').forEach(el => el.className = 'option');
+            selectionTimer = 0;
+        }
+
+        function checkAnswer(index) {
+            gameActive = false; // Pause detection
+            const qData = questions[currentQ];
+            const options = document.querySelectorAll('.option');
+            
+            if (index === qData.c) {
+                options[index].classList.add('correct');
+                playSound(880, 'sine'); // High pitch
+                score++;
+                document.getElementById('score').innerText = score;
+            } else {
+                options[index].classList.add('wrong');
+                options[qData.c].classList.add('correct');
+                playSound(220, 'square'); // Low buzz
+            }
+
+            setTimeout(() => {
+                currentQ++;
+                gameActive = true;
+                loadQuestion();
+            }, 2000);
+        }
+
+        function endGame() {
+            gameActive = false;
+            document.getElementById('game-screen').classList.remove('active');
+            document.getElementById('end-screen').classList.add('active');
+            document.getElementById('final-score').innerText = `${score}/${questions.length}`;
+            
+            let msg = score > 7 ? "Hebat! Anda pakar Geografi Malaysia! 🌟" : "Syabas! Teruskan usaha untuk belajar lagi! 💪";
+            document.getElementById('feedback-msg').innerText = msg;
+        }
+
+        // --- MediaPipe Logic ---
+        function onResults(results) {
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0 && gameActive) {
+                const landmarks = results.multiHandLandmarks[0];
+                drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {color: '#00FF00', lineWidth: 5});
+                drawLandmarks(canvasCtx, landmarks, {color: '#FF0000', lineWidth: 2});
+
+                // Finger Counting Logic
+                let count = 0;
+                const tipIds = [8, 12, 16, 20]; // Index, Middle, Ring, Pinky
+                // Thumb logic is different, skipped for A-D (1-4 fingers) simplicity
+                
+                tipIds.forEach(id => {
+                    if (landmarks[id].y < landmarks[id - 2].y) count++;
+                });
+
+                if (count > 0 && count <= 4) {
+                    highlightOption(count);
+                    processSelection(count);
+                } else {
+                    resetSelection();
+                }
+            } else {
+                resetSelection();
+            }
+            canvasCtx.restore();
+        }
+
+        function highlightOption(count) {
+            document.querySelectorAll('.option').forEach(el => el.classList.remove('active-gesture'));
+            document.getElementById(`opt${count}`).classList.add('active-gesture');
+        }
+
+        function processSelection(count) {
+            if (selectedFingerCount === count) {
+                selectionTimer++;
+                let progress = (selectionTimer / TIME_TO_SELECT) * 100;
+                document.getElementById('selection-progress').style.width = progress + "%";
+                
+                if (selectionTimer >= TIME_TO_SELECT) {
+                    checkAnswer(count - 1);
+                    selectionTimer = 0;
+                }
+            } else {
+                selectedFingerCount = count;
+                selectionTimer = 0;
+            }
+        }
+
+        function resetSelection() {
+            document.querySelectorAll('.option').forEach(el => el.classList.remove('active-gesture'));
+            document.getElementById('selection-progress').style.width = "0%";
+            selectionTimer = 0;
+        }
+
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+        hands.onResults(onResults);
+
+        function startCamera() {
+            const camera = new Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({image: videoElement});
+                },
+                width: 640,
+                height: 480
+            });
+            camera.start();
+        }
+    </script>
+</body>
+</html>
